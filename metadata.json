@@ -1,0 +1,6 @@
+{
+  "name": "CorpoLivre — Calistenia e Emagrecimento em Casa",
+  "description": "Treinos rápidos com o peso do próprio corpo em casa, vídeos explicativos com instrutores masculinos reais e cardápios práticos de emagrecimento com login seguro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

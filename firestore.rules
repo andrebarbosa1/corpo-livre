@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'goal',
+          'availableMinutes',
+          'currentWeightKg',
+          'targetWeightKg',
+          'dailyCalorieTarget',
+          'dailyWaterTargetMl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'goal',
+          'availableMinutes',
+          'currentWeightKg',
+          'targetWeightKg',
+          'dailyCalorieTarget',
+          'dailyWaterTargetMl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.goal is string && data.goal in ['emagrecimento', 'definicao', 'condicionamento']
+        && data.availableMinutes is number && data.availableMinutes >= 5 && data.availableMinutes <= 90
+        && data.currentWeightKg is number && data.currentWeightKg >= 30 && data.currentWeightKg <= 300
+        && data.targetWeightKg is number && data.targetWeightKg >= 30 && data.targetWeightKg <= 300
+        && data.dailyCalorieTarget is number && data.dailyCalorieTarget >= 1000 && data.dailyCalorieTarget <= 5000
+        && data.dailyWaterTargetMl is number && data.dailyWaterTargetMl >= 1000 && data.dailyWaterTargetMl <= 6000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: WorkoutLog
+    function isValidWorkoutLog(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'workoutId',
+          'workoutTitle',
+          'durationMinutes',
+          'caloriesBurned',
+          'exercisesCompleted',
+          'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'workoutId',
+          'workoutTitle',
+          'durationMinutes',
+          'caloriesBurned',
+          'exercisesCompleted',
+          'completedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.workoutId) && data.workoutId.size() <= 64
+        && data.workoutTitle is string && data.workoutTitle.size() >= 2 && data.workoutTitle.size() <= 120
+        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 180
+        && data.caloriesBurned is number && data.caloriesBurned >= 5 && data.caloriesBurned <= 2000
+        && data.exercisesCompleted is number && data.exercisesCompleted >= 1 && data.exercisesCompleted <= 40
+        && data.completedAt is timestamp;
+    }
+
+    // Validation Blueprint: DailyDietLog
+    function isValidDailyDietLog(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dateKey',
+          'dietPlanId',
+          'completedMealIds',
+          'waterMl',
+          'caloriesConsumed',
+          'weightKg',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'dateKey',
+          'dietPlanId',
+          'completedMealIds',
+          'waterMl',
+          'caloriesConsumed',
+          'weightKg',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isValidId(data.dietPlanId) && data.dietPlanId.size() <= 64
+        && data.completedMealIds is list
+        && data.completedMealIds.size() <= 10
+        && (data.completedMealIds.size() == 0 || (data.completedMealIds[0] is string && data.completedMealIds[0].size() <= 64))
+        && data.waterMl is number && data.waterMl >= 0 && data.waterMl <= 8000
+        && data.caloriesConsumed is number && data.caloriesConsumed >= 0 && data.caloriesConsumed <= 6000
+        && data.weightKg is number && data.weightKg >= 30 && data.weightKg <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // /users/{userId}: Strictly owner-only PII isolation, no list queries
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'goal',
+          'availableMinutes',
+          'currentWeightKg',
+          'targetWeightKg',
+          'dailyCalorieTarget',
+          'dailyWaterTargetMl',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // /workoutLogs/{logId}: Owner-scoped workout history
+    match /workoutLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidWorkoutLog(incoming())
+        && incoming().completedAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+
+    // /dailyDietLogs/{logId}: Owner-scoped daily nutrition & hydration logs
+    match /dailyDietLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidDailyDietLog(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(logId)
+        && existing().ownerId == request.auth.uid
+        && isValidDailyDietLog(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().dateKey == existing().dateKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'dietPlanId',
+          'completedMealIds',
+          'waterMl',
+          'caloriesConsumed',
+          'weightKg',
+          'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(logId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
